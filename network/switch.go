@@ -79,9 +79,21 @@ func NewSwitch(address, password string, options SwitchOptions) *Switch {
 	return sw
 }
 
+// DHCP snooping on the team VLANs, so the switch is the only DHCP server a driver station hears. The Vivid-Hosting
+// access point's practice firmware runs its own DHCP server on every team VLAN, as 10.TE.AM.4 like the switch, and hands
+// out leases with no route to the FMS; a driver station that takes one of those can't reach the team page. No port is
+// trusted, so only the switch's own replies get through, and the switch doesn't add option 82, which its own DHCP
+// server would otherwise reject. The lines are as the switch's running config prints them.
+var dhcpSnoopingLines = []string{
+	"ip dhcp snooping vlan 10,20,30,40,50,60",
+	"no ip dhcp snooping information option",
+	"ip dhcp snooping",
+}
+
 // Reads the switch's running config and returns which stations' VLANs don't match the given teams, which are the ones
 // ConfigureTeamEthernet needs to rewrite. It's read every time rather than remembered because the switch only keeps its
 // startup config across a reboot, so a switch that power-cycled has lost whatever was applied since it was last saved.
+// It also turns on DHCP snooping (see dhcpSnoopingLines) if the running config doesn't have it.
 func (sw *Switch) StationsToConfigure(teams [6]*model.Team) ([6]bool, error) {
 	sw.mutex.Lock()
 	defer sw.mutex.Unlock()
@@ -95,6 +107,12 @@ func (sw *Switch) StationsToConfigure(teams [6]*model.Team) ([6]bool, error) {
 	if !ok {
 		sw.Status = "ERROR"
 		return stations, errors.New("its running config has no team VLAN interfaces; check the switch password")
+	}
+	if !hasDhcpSnooping(output) {
+		if _, err = sw.runConfigCommand(strings.Join(dhcpSnoopingLines, "\n") + "\n"); err != nil {
+			sw.Status = "ERROR"
+			return stations, fmt.Errorf("couldn't turn on DHCP snooping: %w", err)
+		}
 	}
 	for i, team := range teams {
 		stations[i] = !teamVlanFor(team).matches(current[i])
@@ -208,6 +226,20 @@ func (config teamVlanConfig) matches(current teamVlanConfig) bool {
 		return normalized
 	}
 	return slices.Equal(normalize(config.poolLines), normalize(current.poolLines))
+}
+
+// Whether the output of "show running-config" has every line of dhcpSnoopingLines.
+func hasDhcpSnooping(output string) bool {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, "\r ")
+	}
+	for _, line := range dhcpSnoopingLines {
+		if !slices.Contains(lines, line) {
+			return false
+		}
+	}
+	return true
 }
 
 var (

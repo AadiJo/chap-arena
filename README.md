@@ -152,6 +152,11 @@ A driver station can stay on Wi-Fi at the same time. Each team's DHCP pool gives
 (`10.0.100.0/24`) through the field switch, so FMS traffic goes over Ethernet and everything else over Wi-Fi. It picks
 the route up when it gets its address, so unplug and replug the Ethernet after applying stations with an older version.
 
+The Vivid-Hosting access point's practice firmware runs its own DHCP server on every team VLAN, also as `10.TE.AM.4`,
+and its leases have no route to the FMS, so a driver station that takes one can't reach this page. Applying stations
+turns on DHCP snooping on the team VLANs whenever the switch's running config doesn't have it, so only the switch's
+DHCP replies reach driver stations. `switch_config.txt` includes the same lines.
+
 A team's network only reaches the FMS while that team is assigned to a station, so teams should download their logs
 before the next match's stations are applied. On Windows, allow the firewall prompt the first time the app starts.
 

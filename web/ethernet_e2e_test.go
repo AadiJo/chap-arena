@@ -98,6 +98,7 @@ type fakeSwitch struct {
 	verbatim bool             // Still answering with startup as captured.
 	gateways map[int]string   // Address on each VLAN interface that has one, e.g. "10.2.54.4 255.255.255.0".
 	pools    map[int][]string // Lines of each DHCP pool named dhcp<vlan>, as entered.
+	snooping []string         // The global "ip dhcp snooping ..." lines, in the order entered.
 }
 
 func newFakeSwitch(t *testing.T, hardware *hardwareLog) *fakeSwitch {
@@ -113,7 +114,7 @@ func newFakeSwitch(t *testing.T, hardware *hardwareLog) *fakeSwitch {
 func (sw *fakeSwitch) powerCycle() {
 	sw.mutex.Lock()
 	defer sw.mutex.Unlock()
-	sw.verbatim, sw.gateways, sw.pools = true, map[int]string{}, map[int][]string{}
+	sw.verbatim, sw.gateways, sw.pools, sw.snooping = true, map[int]string{}, map[int][]string{}, nil
 	sw.apply(strings.Split(sw.startup, "\n"))
 }
 
@@ -165,9 +166,9 @@ func (sw *fakeSwitch) serve(conn net.Conn) {
 	}
 }
 
-// Applies config lines the way IOS does as far as team VLANs go: "interface VlanN" and "ip dhcp pool dhcpN" enter a
-// submode, the lines after them that belong to it configure it, and "!" or any other command leaves it. Indentation
-// from a printed config is ignored. Caller must hold the mutex.
+// Applies config lines the way IOS does as far as team VLANs and DHCP snooping go: "interface VlanN" and "ip dhcp pool
+// dhcpN" enter a submode, the lines after them that belong to it configure it, and "!" or any other command leaves it.
+// Indentation from a printed config is ignored. Caller must hold the mutex.
 func (sw *fakeSwitch) apply(lines []string) {
 	scan := func(line, format string, n *int) bool {
 		count, err := fmt.Sscanf(line, format, n)
@@ -202,15 +203,20 @@ func (sw *fakeSwitch) apply(lines []string) {
 			sw.pools[vlan] = append(sw.pools[vlan], line)
 		case mode == "interface" && strings.HasPrefix(line, "ip access-group "):
 			// Another setting on the interface.
+		case strings.HasPrefix(line, "ip dhcp snooping") || strings.HasPrefix(line, "no ip dhcp snooping"):
+			mode = ""
+			if !slices.Contains(sw.snooping, line) {
+				sw.snooping = append(sw.snooping, line)
+			}
 		default:
 			mode = ""
 		}
 	}
 }
 
-// What "show running-config" prints: the power-on capture until something's been configured, then the team VLANs'
-// pools and interfaces formatted like the capture (pool lines indented three spaces, a space after default-router's
-// address).
+// What "show running-config" prints: the power-on capture until something's been configured, then the DHCP snooping
+// lines and the team VLANs' pools and interfaces formatted like the capture (pool lines indented three spaces, a space
+// after default-router's address).
 func (sw *fakeSwitch) runningConfig() string {
 	sw.mutex.Lock()
 	defer sw.mutex.Unlock()
@@ -219,6 +225,9 @@ func (sw *fakeSwitch) runningConfig() string {
 	}
 	var config strings.Builder
 	config.WriteString("Building configuration...\n\nCurrent configuration : 8588 bytes\n!\n")
+	for _, line := range sw.snooping {
+		fmt.Fprintf(&config, "%s\n", line)
+	}
 	for _, vlan := range slices.Sorted(maps.Keys(sw.pools)) {
 		fmt.Fprintf(&config, "ip dhcp pool dhcp%d\n", vlan)
 		for _, line := range sw.pools[vlan] {
@@ -404,6 +413,10 @@ func TestEthernetEndToEnd(t *testing.T) {
 		}
 		return hardwareSession{"switch", commands}
 	}
+	dhcpSnooping := hardwareSession{
+		"switch",
+		[]string{"ip dhcp snooping vlan 10,20,30,40,50,60", "no ip dhcp snooping information option", "ip dhcp snooping"},
+	}
 	addedVlans := func(session hardwareSession) []string {
 		var lines []string
 		for _, line := range session.commands {
@@ -433,21 +446,23 @@ func TestEthernetEndToEnd(t *testing.T) {
 	team254 := field.Assignment{TeamId: 254, WpaKey: "key254ab"}
 	team2687 := field.Assignment{TeamId: 2687, WpaKey: "key2687a"}
 	sessions := apply(
-		"First apply, against the field switch as it powered on: R2's team 2687 is saved there, but its pool has no FMS "+
-			"route, so R2 is redone with R1 and R3; the empty blue VLANs already match and blue's SCC isn't contacted",
-		[6]field.Assignment{team254, team2687, {TeamId: 1678, WpaKey: "key1678a"}, empty, empty, empty}, 4,
+		"First apply, against the field switch as it powered on: DHCP snooping is off, so it's turned on first; R2's "+
+			"team 2687 is saved there, but its pool has no FMS route, so R2 is redone with R1 and R3; the empty blue VLANs "+
+			"already match and blue's SCC isn't contacted",
+		[6]field.Assignment{team254, team2687, {TeamId: 1678, WpaKey: "key1678a"}, empty, empty, empty}, 5,
 	)
-	require.Len(t, sessions, 4)
-	assert.Equal(t, sccPorts("red SCC", "shutdown", "1/2", "1/3", "1/4"), sessions[0])
-	assert.Equal(t, removeVlans(10, 20, 30), sessions[1])
+	require.Len(t, sessions, 5)
+	assert.Equal(t, dhcpSnooping, sessions[0])
+	assert.Equal(t, sccPorts("red SCC", "shutdown", "1/2", "1/3", "1/4"), sessions[1])
+	assert.Equal(t, removeVlans(10, 20, 30), sessions[2])
 	assert.Equal(
 		t,
 		[]string{"interface Vlan10", "ip address 10.2.54.4 255.255.255.0", "interface Vlan20",
 			"ip address 10.26.87.4 255.255.255.0", "interface Vlan30", "ip address 10.16.78.4 255.255.255.0"},
-		addedVlans(sessions[2]),
+		addedVlans(sessions[3]),
 	)
-	assert.Contains(t, sessions[2].commands, "option 121 hex 180a.0064.0a1a.5704")
-	assert.Equal(t, sccPorts("red SCC", "no shutdown", "1/2", "1/3", "1/4"), sessions[3])
+	assert.Contains(t, sessions[3].commands, "option 121 hex 180a.0064.0a1a.5704")
+	assert.Equal(t, sccPorts("red SCC", "no shutdown", "1/2", "1/3", "1/4"), sessions[4])
 
 	sessions = apply(
 		"R3 changes team: only R3's VLAN and red SCC port are touched, with the port off around the switch change",
@@ -508,22 +523,24 @@ func TestEthernetEndToEnd(t *testing.T) {
 	assert.Equal(t, []string{"interface Vlan20", "ip address 10.11.14.4 255.255.255.0"}, addedVlans(sessions[2]))
 	assert.Equal(t, sccPorts("red SCC", "no shutdown", "1/3"), sessions[3])
 
-	note("\n== Power cycle: the switch reboots into its startup config and loses R1 and R2")
+	note("\n== Power cycle: the switch reboots into its startup config and loses DHCP snooping, R1 and R2")
 	fakeSwitch.powerCycle()
 	sessions = apply(
-		"Same stations applied again: R1 and R2 are redone, R3 and blue already match the startup config",
-		[6]field.Assignment{team254, team1114, empty, empty, empty, empty}, 4,
+		"Same stations applied again: DHCP snooping is turned back on, R1 and R2 are redone, R3 and blue already match "+
+			"the startup config",
+		[6]field.Assignment{team254, team1114, empty, empty, empty, empty}, 5,
 	)
-	require.Len(t, sessions, 4)
-	assert.Equal(t, sccPorts("red SCC", "shutdown", "1/2", "1/3"), sessions[0])
-	assert.Equal(t, removeVlans(10, 20), sessions[1])
+	require.Len(t, sessions, 5)
+	assert.Equal(t, dhcpSnooping, sessions[0])
+	assert.Equal(t, sccPorts("red SCC", "shutdown", "1/2", "1/3"), sessions[1])
+	assert.Equal(t, removeVlans(10, 20), sessions[2])
 	assert.Equal(
 		t,
 		[]string{"interface Vlan10", "ip address 10.2.54.4 255.255.255.0", "interface Vlan20",
 			"ip address 10.11.14.4 255.255.255.0"},
-		addedVlans(sessions[2]),
+		addedVlans(sessions[3]),
 	)
-	assert.Equal(t, sccPorts("red SCC", "no shutdown", "1/2", "1/3"), sessions[3])
+	assert.Equal(t, sccPorts("red SCC", "no shutdown", "1/2", "1/3"), sessions[4])
 
 	note("\n== Log tail\n%s", strings.Join(logTail.Lines(), "\n"))
 }

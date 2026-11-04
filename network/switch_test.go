@@ -9,6 +9,7 @@ import (
 	"github.com/Team254/cheesy-arena/model"
 	"github.com/stretchr/testify/assert"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,6 +99,24 @@ func TestConfigureSwitch(t *testing.T) {
 			"end\nexit\n",
 		command2,
 	)
+}
+
+func TestHasDhcpSnooping(t *testing.T) {
+	// As the field's 3560 prints them, with the CRLF line endings it sends over Telnet.
+	snooping := "ip dhcp snooping vlan 10,20,30,40,50,60\r\nno ip dhcp snooping information option\r\nip dhcp snooping\r\n"
+	for _, tc := range []struct {
+		name   string
+		output string
+		want   bool
+	}{
+		{"on", "ip routing\r\n" + snooping + "!\r\n", true},
+		{"off", "ip routing\r\n!\r\n", false},
+		{"other VLANs", strings.Replace(snooping, "10,20,30,40,50,60", "10,20,30", 1), false},
+		{"adding option 82", strings.Replace(snooping, "no ip dhcp snooping information option\r\n", "", 1), false},
+		{"configured but not enabled", strings.Replace(snooping, "ip dhcp snooping\r\n", "", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, hasDhcpSnooping(tc.output)) })
+	}
 }
 
 func mockTelnet(t *testing.T, port int, command1 *string, command2 *string) {
