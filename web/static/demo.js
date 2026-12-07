@@ -375,10 +375,12 @@
   let replugging = false;
   function stationView() {
     const { station, assignment, wifi } = state.stations[myStation];
-    if (replugging || !assignment.teamId) return { station: "", teamId: 0, wpaKey: "", wifi: null, telemetry: null };
+    // There's no camera to pass /cam/ on to in a demo, so the page never links to one.
+    const camera = false;
+    if (replugging || !assignment.teamId) return { station: "", teamId: 0, wpaKey: "", wifi: null, telemetry: null, camera };
     return {
       station, teamId: assignment.teamId, wpaKey: assignment.wpaKey, wifi,
-      telemetry: telemetryTeam(assignment.teamId, station),
+      telemetry: telemetryTeam(assignment.teamId, station), camera,
     };
   }
   const notOnStation = [403, { error: "this computer isn't on a station's network" }];
