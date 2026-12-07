@@ -156,7 +156,7 @@ func (field *Field) Settings() model.EventSettings {
 // Saves the settings and rebuilds the hardware clients. It does not push anything to the hardware; the next apply (or
 // the AP monitoring loop) uses the new settings, and the next recording uses the new format. Blank settings that have
 // defaults get them (see withDefaults). Returns a ValidationError, saving nothing, if the default WPA key isn't a usable
-// key or the recording format is unknown.
+// key, the recording format is unknown or the camera address isn't one.
 func (field *Field) UpdateSettings(settings model.EventSettings) error {
 	if key := settings.DefaultWpaKey; key != "" && (len(key) < minWpaKeyLength || len(key) > maxWpaKeyLength) {
 		return ValidationError(
@@ -166,6 +166,10 @@ func (field *Field) UpdateSettings(settings model.EventSettings) error {
 	settings = withDefaults(settings)
 	if !validRecordingFormat(settings.RecordingFormat) {
 		return ValidationError(fmt.Sprintf("unknown recording format %q", settings.RecordingFormat))
+	}
+	settings.CameraAddress = strings.TrimSpace(settings.CameraAddress)
+	if _, err := cameraHost(settings.CameraAddress); err != nil {
+		return ValidationError(err.Error())
 	}
 	field.mutex.Lock()
 	defer field.mutex.Unlock()
@@ -329,6 +333,15 @@ func (field *Field) recordingFormat() string {
 	field.mutex.Lock()
 	defer field.mutex.Unlock()
 	return field.settings.RecordingFormat
+}
+
+// The host:port the camera's server listens on, from settings, or "" if no camera is set up.
+func (field *Field) CameraHost() string {
+	field.mutex.Lock()
+	defer field.mutex.Unlock()
+	// Settings are checked when saved, so this only fails for an address written to the database some other way.
+	host, _ := cameraHost(field.settings.CameraAddress)
+	return host
 }
 
 func (field *Field) Status() Status {

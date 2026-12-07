@@ -2,7 +2,8 @@
 // from the admin UI. From a station's network, a team can change that station's team number and radio password, pick
 // what's recorded from its robot, and download every recording. The station comes from the request's address: the
 // switch gives each assigned team the 10.TE.AM.0/24 network (10.2.54.x is team 254), and the network only exists while
-// the team is on a station. From anywhere else (the admin network, this computer) the page can only download.
+// the team is on a station. From anywhere else (the admin network, this computer) the page can only download. When an
+// overhead camera is set up, the page links to it and this server passes /cam/ on to it (see camera.go).
 //
 // The page is in team/, embedded in the binary, and shares topics.js, helpers.js, topic-tree.js, topic-tree.css and
 // demo.js with the admin UI in static/.
@@ -27,12 +28,14 @@ var teamFiles embed.FS
 // What the team page shows the computer that asked: its station, team, radio password and link, and what's recorded
 // from its robot. Station is "" and the rest empty when the request didn't come from a station's network. The password
 // is the one the app last sent the AP for this station (the AP only reports a hash of it); no other station's shows.
+// Camera says whether the page should link to the camera, which doesn't depend on being on a station.
 type stationView struct {
 	Station   string                  `json:"station"`
 	TeamId    int                     `json:"teamId"`
 	WpaKey    string                  `json:"wpaKey"`
 	Wifi      *network.TeamWifiStatus `json:"wifi"`
 	Telemetry *field.TelemetryTeam    `json:"telemetry"`
+	Camera    bool                    `json:"camera"`
 }
 
 type teamPage struct {
@@ -43,6 +46,7 @@ type teamPage struct {
 var errNotOnStation = errors.New("this computer isn't on a station's network")
 
 // Builds the team page's handler. Only these routes exist, so nothing from the admin API is reachable through it.
+// Everything under /cam/ goes to the camera's server, whatever the method.
 func NewTeamHandler(field *field.Field, recordingsDir string) http.Handler {
 	page := &teamPage{field: field, recordingsDir: recordingsDir}
 	team, err := fs.Sub(teamFiles, "team")
@@ -64,6 +68,7 @@ func NewTeamHandler(field *field.Field, recordingsDir string) http.Handler {
 	mux.HandleFunc("PUT /api/topics", page.topicsPutHandler)
 	mux.HandleFunc("GET /api/recordings", page.recordingsGetHandler)
 	mux.Handle("GET /recordings/", http.StripPrefix("/recordings", newRecordingFiles(recordingsDir)))
+	mux.HandleFunc(cameraPrefix+"/", page.cameraHandler)
 	return mux
 }
 
@@ -94,9 +99,10 @@ func teamOfAddress(remoteAddr string) int {
 
 // The station view for the computer at remoteAddr.
 func (page *teamPage) view(remoteAddr string) stationView {
+	offStation := stationView{Camera: page.field.CameraHost() != ""}
 	teamId := teamOfAddress(remoteAddr)
 	if teamId == 0 {
-		return stationView{}
+		return offStation
 	}
 	for _, station := range page.field.Status().Stations {
 		if station.Assignment.TeamId != teamId {
@@ -104,6 +110,7 @@ func (page *teamPage) view(remoteAddr string) stationView {
 		}
 		view := stationView{
 			Station: station.Station, TeamId: teamId, WpaKey: station.Assignment.WpaKey, Wifi: &station.Wifi,
+			Camera: offStation.Camera,
 		}
 		for _, team := range page.field.Telemetry().Teams {
 			if team.TeamId == teamId {
@@ -113,7 +120,7 @@ func (page *teamPage) view(remoteAddr string) stationView {
 		}
 		return view
 	}
-	return stationView{}
+	return offStation
 }
 
 func (page *teamPage) stationGetHandler(w http.ResponseWriter, r *http.Request) {

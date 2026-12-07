@@ -168,6 +168,23 @@ ip access-list extended DS-FMS
  permit tcp any host 10.0.100.5 eq www
 ```
 
+## Camera page
+
+With Chap Cam running on an overhead camera's computer, enter that computer's address under Camera on the Settings
+page, as a host or `host:port` (port 8000 when left off). The team page then shows a Camera button, and
+`http://10.0.100.5/cam/` is Chap Cam itself: the team page's server passes everything under `/cam/` on to it. Driver
+stations reach the camera through the port the switch already opens, so nothing on the switch changes, and a new
+address works as soon as it's saved.
+
+Give the camera's computer a fixed address on the admin network outside what the switch hands out, such as
+`10.0.100.20` (`switch_config.txt` leases `10.0.100.126` to `.199` and `.226` up), plug it into one of the switch's
+admin network ports, and start Chap Cam listening on that address (`--host 10.0.100.20`) rather than only on its own
+computer.
+
+Chap Cam has no logins. Anyone who can open the team page can record, delete takes and recalibrate, the same as at the
+camera's own computer. Clear the address to take the page away. When the camera's computer is off, the page says so
+within a few seconds.
+
 ## Settings page
 
 Software shows the running version. When a newer release is on GitHub, a dot appears on the Settings tab and
@@ -176,9 +193,10 @@ same port; the page reloads itself when it's back. FMS has to be off and nothing
 driver station. `event.db`, the log and recordings are left alone, and the previous binary is kept beside the new one
 with `.old` added to its name in case you need to go back. Builds made with `go build` show as `dev` and don't update.
 
-Access point address, API password, channel and default WPA key; switch address and password; and optional SCC switch
-management, with the port each driver station plugs into. Enter in any field saves. Apart from the default WPA key and
-the SCC station ports, these are the same settings full Cheesy Arena stores.
+Recording format; the [camera's address](#camera-page); access point address, API password, channel and default WPA
+key; switch address and password; and optional SCC switch management, with the port each driver station plugs into.
+Enter in any field saves. Apart from the recording format, the camera's address, the default WPA key and the SCC
+station ports, these are the same settings full Cheesy Arena stores.
 
 See the [Advanced Networking wiki page](https://github.com/Team254/cheesy-arena/wiki/Advanced-Networking-Concepts) for
 what hardware to get and how to configure it. `switch_config.txt` is the base switch configuration.
