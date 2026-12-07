@@ -101,7 +101,7 @@
     SCCManagementEnabled: false, RedSCCAddress: "10.0.100.48", BlueSCCAddress: "10.0.100.49", SCCUsername: "admin",
     SCCPassword: "", SCCStation1Port: "gigabitEthernet 1/2", SCCStation2Port: "gigabitEthernet 1/3",
     SCCStation3Port: "gigabitEthernet 1/4",
-    DefaultWpaKey: "", RecordingFormat: "wpilog",
+    DefaultWpaKey: "", RecordingFormat: "wpilog", CameraAddress: "",
   };
 
   // Formats like Go's default logger: "2026/09/26 14:02:11 message".
@@ -495,7 +495,11 @@
       if (key && (key.length < 8 || key.length > 63)) return [400, { error: "default password must be 8 to 63 characters" }];
       const format = body.RecordingFormat || "wpilog";
       if (!["wpilog", "csv"].includes(format)) return [400, { error: `unknown recording format "${format}"` }];
-      settings = { ...body, RecordingFormat: format };
+      const camera = (body.CameraAddress ?? "").trim();
+      if (camera && !/^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i.test(camera)) {
+        return [400, { error: "camera address must be a host or host:port, like 10.0.100.20:8000" }];
+      }
+      settings = { ...body, RecordingFormat: format, CameraAddress: camera };
       log("Settings saved.");
       return [200, settings];
     }
