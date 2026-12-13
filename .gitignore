@@ -30,3 +30,6 @@ _testmain.go
 static/logs
 static/img/avatars
 e2e-output
+/cheesy-arena.log
+/recordings
+*.exe~
