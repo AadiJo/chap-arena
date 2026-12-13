@@ -6,9 +6,11 @@
 // Settings inputs are optional: each settingsFields entry with a matching id is loaded and saved; the rest are kept as
 // the server sent them.
 //
-// Optional: last-applied; linked-count; revert (a button that discards unapplied edits, hidden while there are none);
-// log-dialog (a <dialog> holding #log, opened by any [data-log-open] button, closed by [data-log-close], Esc or a
-// backdrop click; it gets data-closing while any exit animation the design defines plays).
+// Optional: camera (the link to the camera's page, shown while the status has a cameraStatus, which goes in
+// camera-status inside it the way ap-status gets the access point's); last-applied; linked-count; revert (a button that
+// discards unapplied edits, hidden while there are none); log-dialog (a <dialog> holding #log, opened by any
+// [data-log-open] button, closed by [data-log-close], Esc or a backdrop click; it gets data-closing while any exit
+// animation the design defines plays).
 //
 // Nav links carry data-nav="stations", "teams" or "settings" and get aria-current="page" when active. body gets
 // data-view, and data-enter (left|right) for the side the new view should slide in from.
@@ -48,7 +50,7 @@ const qualityStates = ["dim", "bad", "warn", "ok", "ok"];
 const settingsFields = [
   "ApAddress", "ApPassword", "ApChannel", "SwitchAddress", "SwitchPassword", "SCCManagementEnabled",
   "RedSCCAddress", "BlueSCCAddress", "SCCUsername", "SCCPassword", "SCCStation1Port", "SCCStation2Port",
-  "SCCStation3Port", "DefaultWpaKey", "RecordingFormat",
+  "SCCStation3Port", "DefaultWpaKey", "RecordingFormat", "CameraAddress",
 ];
 // Last status from the server; its assignments are what the inputs are compared against for dirty state.
 let lastStatus = null;
@@ -225,6 +227,8 @@ function hardwareState(status) {
 function renderStatus() {
   setText($("ap-status"), lastStatus.accessPointStatus, hardwareState(lastStatus.accessPointStatus));
   setText($("switch-status"), lastStatus.switchStatus, hardwareState(lastStatus.switchStatus));
+  setText($("camera-status"), lastStatus.cameraStatus, hardwareState(lastStatus.cameraStatus));
+  if ($("camera")) $("camera").hidden = !lastStatus.cameraStatus;
   renderRecording();
   renderUpdate();
   document.body.dataset.dsMode = lastStatus.driverStationMode;

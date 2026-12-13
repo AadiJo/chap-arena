@@ -61,6 +61,10 @@ type EventSettings struct {
 	// before the setting existed, which the field treats as "wpilog".
 	RecordingFormat string
 
+	// Where the overhead camera's server (Chap Cam) listens on the field network, as host or host:port, for example
+	// 10.0.100.20:8000. The team page passes /cam/ on to it (see web/camera.go). Empty means there is no camera.
+	CameraAddress string
+
 	// Team IDs last applied to R1, R2, R3, B1, B2, B3 (0 means empty). Restored on startup so a restart doesn't wipe
 	// the access point.
 	StationTeamIds [6]int

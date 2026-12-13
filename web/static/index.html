@@ -2,8 +2,9 @@
 <!--
 The single-page UI: driver station assignments (red and blue side by side, big team numbers, link bars, driver station
 state when FMS is on), what's recorded from each team's robot as a tree of its NetworkTables topics, the FMS mode
-control (hidden) and Record button in the header, and settings for updates, the network and recording format (grouped
-lists, sticky save bar). Dark only. Logic lives in /app.js (see its header for the markup contract), /topics.js and
+control (hidden), Record button and hardware chips in the header (the camera's chip is the link to its page at /cam/),
+and settings for updates, the network, recording format and the overhead camera's address (grouped lists, sticky save
+bar). Dark only. Logic lives in /app.js (see its header for the markup contract), /topics.js and
 /topic-tree.js, which the team page shares, along with the tree's styles in /topic-tree.css; /demo.js fakes the API
 when the URL has ?demo, for previewing without field hardware.
 -->
@@ -92,6 +93,8 @@ when the URL has ?demo, for previewing without field hardware.
   .ind:has([data-state=warn]) { --base: var(--ind-warn); --icon: var(--ind-warn-fg); }
   .ind:has([data-state=bad]) { --base: var(--ind-bad); --icon: var(--ind-bad-fg); }
   .ind:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg2); }
+  /* The camera's chip is the one that goes somewhere: it opens the camera's page. */
+  a.ind { text-decoration: none; }
   .ind svg { width: 18px; height: 18px; stroke-width: 2.4; }
   /* Tooltip, e.g. "AP - ACTIVE", in the page's own colors. Kept in the accessibility tree (opacity, not display). */
   .tip { position: absolute; top: calc(100% + 8px); right: 0; z-index: 10; padding: 6px 10px; border-radius: 8px; background: var(--panel); color: var(--fg); border: 1px solid var(--line2); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; box-shadow: 0 8px 24px rgb(0 0 0 / .18); opacity: 0; transform: translateY(-3px); pointer-events: none; transition: opacity .12s, transform .12s; }
@@ -264,6 +267,11 @@ when the URL has ?demo, for previewing without field hardware.
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8v1"/><path d="M14 8v1"/><path d="M18 8v1"/><path d="M19 17a2 2 0 00-1.765 1.059l-.47.882A2 2 0 0115 20H9a2 2 0 01-1.765-1.059l-.47-.882A2 2 0 005 17H4a2 2 0 01-2-2V6a2 2 0 012-2h16a2 2 0 012 2v9a2 2 0 01-2 2z"/><path d="M6 8v1"/></svg>
       <span class="tip" role="tooltip">Switch - <b id="switch-status"></b></span>
     </span>
+    <!-- Shown while a camera is set up. Opens in a new tab, since the camera's page has no way back to this one. -->
+    <a class="ind" id="camera" href="/cam/" target="_blank" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+      <span class="tip" role="tooltip">Camera - <b id="camera-status"></b></span>
+    </a>
   </div>
 </header>
 
@@ -348,6 +356,10 @@ when the URL has ?demo, for previewing without field hardware.
     <div class="caption">Recording</div>
     <div class="list">
       <div class="row"><label for="RecordingFormat">File format<small>Both open in AdvantageScope. Only WPILOG keeps poses for its field views.</small></label><select id="RecordingFormat"><option value="wpilog">WPILOG</option><option value="csv">CSV</option></select></div>
+    </div>
+    <div class="caption">Camera</div>
+    <div class="list">
+      <div class="row"><label for="CameraAddress">Chap Cam address<small>Its computer on the field network. This page and the team page link to it.</small></label><input id="CameraAddress" placeholder="none" spellcheck="false"></div>
     </div>
     <div class="caption">Access point</div>
     <div class="list">

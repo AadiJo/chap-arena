@@ -14,6 +14,7 @@
 //
 // Nav links carry data-nav="setup" or "downloads" and get aria-current="page" when active. body gets data-view, and
 // data-enter (left|right) for the side the new view should slide in from. #reach says when the field can't be reached.
+// #camera, the link to the camera's page, shows while the station view says a camera is set up.
 //
 // Needs /topics.js, /helpers.js and /topic-tree.js loaded first.
 
@@ -189,6 +190,7 @@ async function poll() {
     const previous = lastView;
     lastView = await api("GET", "/api/station");
     setText($("reach"), "");
+    $("camera").hidden = !lastView.camera;
     if (lastView.station) {
       movedTo = 0;
       // Follows the server unless there are unapplied edits, so a change made from the admin page shows up here.
