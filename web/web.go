@@ -1,7 +1,8 @@
 // Copyright 2014 Team 254. All Rights Reserved.
 // Author: pat@patfairbank.com (Patrick Fairbank)
 //
-// Serves the single-page UI (embedded in the binary) and the JSON API it uses.
+// Serves the single-page UI (embedded in the binary) and the JSON API it uses, and passes /cam/ on to the overhead
+// camera's server (see camera.go).
 
 package web
 
@@ -57,6 +58,13 @@ func (web *Web) newHandler() http.Handler {
 	mux.HandleFunc("GET /api/settings", web.settingsGetHandler)
 	mux.HandleFunc("PUT /api/settings", web.settingsPutHandler)
 	mux.HandleFunc("POST /api/update", web.updatePostHandler)
+	// One pattern for each method Chap Cam's API uses, since one for every method would conflict with "GET /". That
+	// pattern also takes /cam before the mux can send it to /cam/, so it's sent there here.
+	camera := newCameraHandler(web.field)
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.Handle(method+" "+cameraPrefix+"/", camera)
+	}
+	mux.Handle("GET "+cameraPrefix, http.RedirectHandler(cameraPrefix+"/", http.StatusTemporaryRedirect))
 	return mux
 }
 

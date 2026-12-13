@@ -12,7 +12,8 @@ the rules for what a team records (shared with `demo.js` and mirrored in `field/
 which fakes the API when the URL has `?demo`. `web/team.go` is the team page for driver stations (`web/team/`), on
 its own port so the switch can open it to team networks without exposing the admin UI; it works out the station from
 the request's address, serves recordings through `web/recordings.go`, and passes `/cam/` on to the overhead camera's
-server (Chap Cam, a separate program at the address in settings) through `web/camera.go`. `update/` checks GitHub for a newer release,
+server (Chap Cam, a separate program at the address in settings) through `web/camera.go`. The admin UI passes `/cam/`
+on the same way, and its header has a chip for the camera, from `field/camera.go` asking the camera whether it's there. `update/` checks GitHub for a newer release,
 swaps it in for the running executable and restarts into it; `main.version` is set by `release.yml`. `setup/` is the
 Windows setup wizard shipped in the Windows release, and `radio-api/` the patch to the access point's radio API it
 installs; `release.yml` builds and tests the patched radio API.

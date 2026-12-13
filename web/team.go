@@ -68,7 +68,7 @@ func NewTeamHandler(field *field.Field, recordingsDir string) http.Handler {
 	mux.HandleFunc("PUT /api/topics", page.topicsPutHandler)
 	mux.HandleFunc("GET /api/recordings", page.recordingsGetHandler)
 	mux.Handle("GET /recordings/", http.StripPrefix("/recordings", newRecordingFiles(recordingsDir)))
-	mux.HandleFunc(cameraPrefix+"/", page.cameraHandler)
+	mux.Handle(cameraPrefix+"/", newCameraHandler(field))
 	return mux
 }
 

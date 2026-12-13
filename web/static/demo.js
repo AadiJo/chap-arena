@@ -85,6 +85,8 @@
     recording: { active: false, startedAt: new Date(0).toISOString(), folder: "", format: "" },
     accessPointStatus: "ACTIVE",
     switchStatus: "ACTIVE",
+    // There's no camera to pass /cam/ on to in a demo, so the header never shows its chip.
+    cameraStatus: "",
     lastApplied: new Date().toISOString(),
     log: [],
     update: {

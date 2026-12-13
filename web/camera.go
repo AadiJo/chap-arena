@@ -2,7 +2,8 @@
 // Cam, a separate program, usually on its own computer on the admin network), so a driver station opens it at
 // http://10.0.100.5/cam/. The field switch only lets team networks reach port 80 here, so this is the camera's one way
 // onto them, and nothing on the switch changes. Chap Cam's page asks for everything relative to where it's served, so
-// it doesn't know about the prefix.
+// it doesn't know about the prefix. The admin page's server passes /cam/ on the same way, so its camera chip opens the
+// camera from wherever the admin page is open.
 //
 // The camera's address comes from settings on every request, so changing it needs no restart. Everything Chap Cam
 // offers is passed on, to any computer that can open the team page: it has no logins of its own, so a team that can
@@ -12,6 +13,7 @@ package web
 
 import (
 	"fmt"
+	"github.com/Team254/cheesy-arena/field"
 	"html"
 	"net"
 	"net/http"
@@ -33,10 +35,13 @@ var cameraTransport = &http.Transport{
 	DisableCompression: true,
 }
 
-// Passes the request on to the camera's server with the prefix removed. Responds 404 when no camera is set up and 502
-// when the camera doesn't answer.
-func (page *teamPage) cameraHandler(w http.ResponseWriter, r *http.Request) {
-	host := page.field.CameraHost()
+// Builds the handler both pages mount at cameraPrefix+"/". It passes the request on to the camera's server with the
+// prefix removed, and responds 404 when no camera is set up and 502 when the camera doesn't answer.
+func newCameraHandler(field *field.Field) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { serveCamera(field.CameraHost(), w, r) }
+}
+
+func serveCamera(host string, w http.ResponseWriter, r *http.Request) {
 	if host == "" {
 		writeCameraError(w, r, http.StatusNotFound, "No camera is set up", "Its address goes in Settings on the field computer.")
 		return

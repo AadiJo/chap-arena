@@ -176,6 +176,10 @@ page, as a host or `host:port` (port 8000 when left off). The team page then sho
 stations reach the camera through the port the switch already opens, so nothing on the switch changes, and a new
 address works as soon as it's saved.
 
+The admin page shows a camera chip beside the access point's and the switch's while an address is set. It's green when
+Chap Cam answers and red when it doesn't, checked every two seconds. Clicking it opens Chap Cam in a new tab, at
+`/cam/` on the admin page's own port.
+
 Give the camera's computer a fixed address on the admin network outside what the switch hands out, such as
 `10.0.100.20` (`switch_config.txt` leases `10.0.100.126` to `.199` and `.226` up), plug it into one of the switch's
 admin network ports, and start Chap Cam listening on that address (`--host 10.0.100.20`) rather than only on its own

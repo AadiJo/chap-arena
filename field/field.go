@@ -49,10 +49,13 @@ type StationStatus struct {
 	DriverStation DriverStationStatus    `json:"driverStation"`
 }
 
+// CameraStatus is "" when no camera is set up. Otherwise it's UNKNOWN until the camera's server has been asked, then
+// ACTIVE if it answered the last check and ERROR if it didn't (see camera.go).
 type Status struct {
 	Stations          [6]StationStatus  `json:"stations"`
 	AccessPointStatus string            `json:"accessPointStatus"`
 	SwitchStatus      string            `json:"switchStatus"`
+	CameraStatus      string            `json:"cameraStatus"`
 	LastApplied       time.Time         `json:"lastApplied"`
 	DriverStationMode DriverStationMode `json:"driverStationMode"`
 	Recording         RecordingStatus   `json:"recording"`
@@ -87,6 +90,10 @@ type Field struct {
 	redSCC        *network.SCCSwitch
 	blueSCC       *network.SCCSwitch
 	wifiStatuses  [6]network.TeamWifiStatus
+	cameraStatus  string
+
+	// Tells the camera monitoring loop the camera's address changed, so it checks the new one without waiting.
+	cameraChanged chan struct{}
 
 	// Each has its own lock, always taken after mutex when both are needed.
 	driverStations *driverStations
@@ -121,6 +128,7 @@ func New(database *model.Database, options Options) (*Field, error) {
 		options:        options,
 		driverStations: newDriverStations(options.DriverStationPorts),
 		telemetry:      newTelemetry(options.NtAddress, options.RecordingsDir, topics),
+		cameraChanged:  make(chan struct{}, 1),
 	}
 	for i, teamId := range settings.StationTeamIds {
 		if teamId == 0 {
@@ -142,8 +150,10 @@ func New(database *model.Database, options Options) (*Field, error) {
 	return &field, nil
 }
 
-// Runs the access point monitoring loop forever. It reconfigures the AP whenever it doesn't match the last apply.
+// Runs the monitoring loops forever: the access point's, which reconfigures the AP whenever it doesn't match the last
+// apply, and the camera's, which only keeps its status current.
 func (field *Field) Run() {
+	go field.monitorCamera()
 	field.accessPoint.Run()
 }
 
@@ -154,7 +164,8 @@ func (field *Field) Settings() model.EventSettings {
 }
 
 // Saves the settings and rebuilds the hardware clients. It does not push anything to the hardware; the next apply (or
-// the AP monitoring loop) uses the new settings, and the next recording uses the new format. Blank settings that have
+// the AP monitoring loop) uses the new settings, the next recording uses the new format, and a new camera address is
+// checked right away. Blank settings that have
 // defaults get them (see withDefaults). Returns a ValidationError, saving nothing, if the default WPA key isn't a usable
 // key, the recording format is unknown or the camera address isn't one.
 func (field *Field) UpdateSettings(settings model.EventSettings) error {
@@ -351,6 +362,7 @@ func (field *Field) Status() Status {
 	status := Status{
 		AccessPointStatus: field.accessPoint.Status,
 		SwitchStatus:      field.networkSwitch.Status,
+		CameraStatus:      field.cameraStatus,
 		LastApplied:       field.lastApplied,
 		DriverStationMode: driverStationMode,
 		Recording:         field.telemetry.recordingStatus(),
@@ -366,8 +378,19 @@ func (field *Field) Status() Status {
 	return status
 }
 
-// Rebuilds the hardware clients from the given settings. Caller must hold the mutex (or be constructing the field).
+// Rebuilds the hardware clients from the given settings, and has a changed camera address checked. Caller must hold
+// the mutex (or be constructing the field).
 func (field *Field) loadSettings(settings model.EventSettings) {
+	if settings.CameraAddress != field.settings.CameraAddress {
+		field.cameraStatus = ""
+		if host, _ := cameraHost(settings.CameraAddress); host != "" {
+			field.cameraStatus = "UNKNOWN"
+		}
+		select {
+		case field.cameraChanged <- struct{}{}:
+		default:
+		}
+	}
 	field.settings = settings
 	wifiStatuses := [6]*network.TeamWifiStatus{}
 	for i := range field.wifiStatuses {

@@ -1,7 +1,7 @@
-// End-to-end test of the camera page: the real team handler, field controller and database, with a fake Chap Cam
-// standing in for the overhead camera's server and real HTTP connections on both sides, so streams are streamed. The
-// camera's address is set the way the operator sets it, over the admin API. Writes a transcript of every request and
-// what the camera saw to e2e-output/camera-page.txt.
+// End-to-end test of the camera page: the real team and admin handlers, field controller and database, with a fake
+// Chap Cam standing in for the overhead camera's server and real HTTP connections on both sides, so streams are
+// streamed. The camera's address is set the way the operator sets it, over the admin API. Writes a transcript of every
+// request and what the camera saw to e2e-output/camera-page.txt.
 //
 // Ways this can fail, each checked below:
 //  1. Before a camera is set up, /cam/ reaches something, the page links to a camera, or a browser gets JSON where it
@@ -15,6 +15,11 @@
 //  8. The browser closing a stream leaves the camera sending it, so it goes on encoding a picture nobody watches.
 //  9. A camera that's switched off hangs the page, or answers a browser with something it can't read.
 // 10. Clearing the address leaves the camera reachable.
+// 11. The admin page shows a camera before an address is saved, or goes on showing one after it's cleared.
+// 12. The admin page's camera status doesn't follow the camera: it never turns ACTIVE once the camera answers, stays
+//     ACTIVE after the camera is switched off, or keeps the last camera's answer for a new address.
+// 13. Something else answering at the address, a web server that isn't Chap Cam, counts as the camera.
+// 14. /cam/ on the admin page doesn't reach the camera, or the admin page's own API is passed on to it.
 
 package web
 
@@ -41,7 +46,9 @@ import (
 )
 
 // Fake Chap Cam: a page, a compressed JSON status, a video that can be read in parts, an echo for writes, and an event
-// feed that sends one event, waits to be told to send the second, and notes when its reader goes away.
+// feed that sends one event, waits to be told to send the second, and notes when its reader goes away. requests holds
+// what browsers asked for. The app's own checks of whether the camera answers are left out of it: they come without
+// X-Forwarded-For, which every passed-on request has.
 type fakeCamera struct {
 	mutex    sync.Mutex
 	requests []string
@@ -59,9 +66,13 @@ func (camera *fakeCamera) seen() []string {
 
 func (camera *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
-	camera.mutex.Lock()
-	camera.requests = append(camera.requests, strings.TrimSpace(fmt.Sprintf("%s %s %s", r.Method, r.URL.RequestURI(), body)))
-	camera.mutex.Unlock()
+	if r.Header.Get("X-Forwarded-For") != "" {
+		camera.mutex.Lock()
+		camera.requests = append(
+			camera.requests, strings.TrimSpace(fmt.Sprintf("%s %s %s", r.Method, r.URL.RequestURI(), body)),
+		)
+		camera.mutex.Unlock()
+	}
 	switch r.URL.Path {
 	case "/":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -150,10 +161,10 @@ func TestCameraPageEndToEnd(t *testing.T) {
 		header http.Header
 		body   string
 	}
-	// A request to the team page's server. accept is what the browser says it wants: a page it's opening, or anything
-	// for a request the page makes.
-	get := func(method, path, accept string, header map[string]string, body string) answer {
-		request, err := http.NewRequest(method, team.URL+path, strings.NewReader(body))
+	// A request to the team page's server, or the admin page's. accept is what the browser says it wants: a page it's
+	// opening, or anything for a request the page makes.
+	ask := func(server *httptest.Server, method, path, accept string, header map[string]string, body string) answer {
+		request, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
 		require.Nil(t, err)
 		request.Header.Set("Accept", accept)
 		for name, value := range header {
@@ -167,8 +178,15 @@ func TestCameraPageEndToEnd(t *testing.T) {
 		if response.Header.Get("Content-Encoding") != "" {
 			shown = fmt.Sprintf("(%d bytes, %s)", len(responseBody), response.Header.Get("Content-Encoding"))
 		}
-		note("== %s %s %s\n-> %d %s", method, path, body, response.StatusCode, shown)
+		on := ""
+		if server == admin {
+			on = "admin page "
+		}
+		note("== %s%s %s %s\n-> %d %s", on, method, path, body, response.StatusCode, shown)
 		return answer{response.StatusCode, response.Header, string(responseBody)}
+	}
+	get := func(method, path, accept string, header map[string]string, body string) answer {
+		return ask(team, method, path, accept, header, body)
 	}
 	const page, anything = "text/html,application/xhtml+xml,*/*;q=0.8", "*/*"
 	// The station view for the computer at address, which the switch's routing decides, so it's set on the request.
@@ -205,6 +223,24 @@ func TestCameraPageEndToEnd(t *testing.T) {
 		changed.CameraAddress = address
 		return adminCall("PUT", "/api/settings", changed)
 	}
+	// What the admin page's camera chip shows: "" for no chip, or UNKNOWN, ACTIVE or ERROR. Read without a note, since
+	// the page asks every second.
+	cameraStatus := func() string {
+		response, err := http.Get(admin.URL + "/api/status")
+		require.Nil(t, err)
+		defer response.Body.Close()
+		var status field.Status
+		require.Nil(t, json.NewDecoder(response.Body).Decode(&status))
+		return status.CameraStatus
+	}
+	// Waits for the chip to show want, as the page's polling would see it.
+	cameraStatusBecomes := func(want, when string) {
+		got := ""
+		assert.Eventually(
+			t, func() bool { got = cameraStatus(); return got == want }, 6*time.Second, 20*time.Millisecond, when,
+		)
+		note("== admin page's camera status %s\n-> %q", when, got)
+	}
 
 	// The operator points the app at the AP and puts team 254 on R1, so there's a station's network to ask from.
 	initial := settings()
@@ -227,6 +263,9 @@ func TestCameraPageEndToEnd(t *testing.T) {
 	assert.Contains(t, asked.body, `"error":"No camera is set up`)
 	assert.False(t, stationFrom(onStation).Camera)
 	assert.False(t, stationFrom(onAdminNetwork).Camera)
+	// 11. Nor a chip on the admin page, and nothing behind its /cam/.
+	assert.Equal(t, "", cameraStatus())
+	assert.Equal(t, http.StatusNotFound, ask(admin, "GET", "/cam/", page, nil, "").status)
 	assert.Empty(t, camera.seen())
 
 	// 2. What isn't an address is turned away and nothing changes.
@@ -249,6 +288,9 @@ func TestCameraPageEndToEnd(t *testing.T) {
 	off := stationFrom(onAdminNetwork)
 	assert.True(t, off.Camera)
 	assert.Equal(t, "", off.Station)
+	// 12. The admin page's chip turns up, and says the camera answers.
+	assert.NotEqual(t, "", cameraStatus())
+	cameraStatusBecomes("ACTIVE", "with the camera running")
 
 	// 4. The camera sees its own paths. /cam alone goes to /cam/, so the page's relative addresses land under it.
 	bare := get("GET", "/cam", page, nil, "")
@@ -350,6 +392,42 @@ func TestCameraPageEndToEnd(t *testing.T) {
 	within("the camera to see the feed close", camera.feedClosed)
 	note("== feed closed by the browser\n-> the camera stopped sending")
 
+	// 14. The admin page passes /cam/ on as well, and keeps its own API to itself.
+	passed := len(camera.seen())
+	bare = ask(admin, "GET", "/cam", page, nil, "")
+	assert.Equal(t, http.StatusTemporaryRedirect, bare.status)
+	assert.Equal(t, "/cam/", bare.header.Get("Location"))
+	opened = ask(admin, "GET", "/cam/", page, nil, "")
+	assert.Equal(t, http.StatusOK, opened.status)
+	assert.Contains(t, opened.body, "<title>Chap Cam</title>")
+	started = ask(
+		admin, "POST", "/cam/api/recordings", anything, map[string]string{"Content-Type": "application/json"},
+		`{"title":"teleop"}`,
+	)
+	assert.Equal(t, http.StatusOK, started.status)
+	assert.Equal(t, http.StatusNotFound, ask(admin, "DELETE", "/cam/api/recordings/nothing", anything, nil, "").status)
+	assert.Equal(t, "ACTIVE", cameraStatus())
+	assert.Equal(
+		t, []string{"GET /", `POST /api/recordings {"title":"teleop"}`, "DELETE /api/recordings/nothing"},
+		camera.seen()[passed:],
+	)
+	// The chip is a link to it. Read without a note: the whole page would bury the transcript.
+	adminPage, err := http.Get(admin.URL + "/")
+	require.Nil(t, err)
+	markup, _ := io.ReadAll(adminPage.Body)
+	adminPage.Body.Close()
+	assert.Contains(t, string(markup), `<a class="ind" id="camera" href="/cam/" target="_blank" hidden>`)
+
+	// 13. A web server that isn't Chap Cam isn't the camera. Going back to the camera's address brings its answer back.
+	notCamera := httptest.NewServer(http.NotFoundHandler())
+	defer notCamera.Close()
+	status, _ = setCamera(strings.TrimPrefix(notCamera.URL, "http://"))
+	require.Equal(t, http.StatusOK, status)
+	cameraStatusBecomes("ERROR", "with another web server at the address")
+	status, _ = setCamera(cameraAddress)
+	require.Equal(t, http.StatusOK, status)
+	cameraStatusBecomes("ACTIVE", "back at the camera's address")
+
 	// 9. A camera that's switched off gets a quick answer a person can read, and the page's requests an error.
 	cameraServer.Close()
 	began := time.Now()
@@ -364,6 +442,8 @@ func TestCameraPageEndToEnd(t *testing.T) {
 	assert.Contains(t, asked.body, `"error":"The camera isn't answering`)
 	assert.Less(t, time.Since(began), 4*time.Second)
 	assert.True(t, stationFrom(onStation).Camera)
+	// 12. The chip stays, and says the camera doesn't answer.
+	cameraStatusBecomes("ERROR", "with the camera switched off")
 
 	// 10. Clearing the address takes the camera away again.
 	status, _ = setCamera("")
@@ -371,4 +451,7 @@ func TestCameraPageEndToEnd(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, get("GET", "/cam/", page, nil, "").status)
 	assert.False(t, stationFrom(onStation).Camera)
 	assert.False(t, stationFrom(onAdminNetwork).Camera)
+	// 11. The admin page's chip goes with it, at once.
+	assert.Equal(t, "", cameraStatus())
+	assert.Equal(t, http.StatusNotFound, ask(admin, "GET", "/cam/", page, nil, "").status)
 }
